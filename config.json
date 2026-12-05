@@ -1,0 +1,33 @@
+{
+  "porta_midi": "DualSense",
+  "canal_midi": 1,
+
+  "nota_base": 60,
+  "pads_por_banco": 16,
+  "bancos": 4,
+  "oitava_limite": 3,
+
+  "pads": [
+    "cross", "circle", "square", "triangle",
+    "down", "right", "left", "up",
+    "l1", "r1", "l2", "r2",
+    "l3", "r3", "ps"
+  ],
+
+  "botao_banco_menos": "create",
+  "botao_banco_mais": "options",
+  "touchpad_oitavas": true,
+  "vibrar": true,
+
+  "velocity_botoes": 110,
+  "limiar_gatilho": 0.15,
+  "zona_morta": 0.12,
+
+  "analogicos": {
+    "l": { "modo": "pitch" },
+    "r": { "modo": "knob", "cc": 1, "voltas_para_maximo": 1.0, "raio_minimo": 0.6, "inverter": false }
+  },
+
+  "cc_gatilhos": { "l2": 24, "r2": 25 },
+  "touchpad_xy": { "cc_x": 26, "cc_y": 27 }
+}
