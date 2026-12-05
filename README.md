@@ -31,5 +31,20 @@ Dê dois cliques no **iniciar.bat**. Na primeira vez ele instala as bibliotecas.
 - **CCs extras** (pra ligar a filtro, volume etc. no FL com *Link to controller*):
   - L2/R2 = CC 24/25
   - posição no touchpad X/Y = CC 26/27
+  - inclinação do controle para os lados / frente e trás = CC 28/29 (com o movimento ligado)
+
+## Movimento (inclinação)
+Aperte o botão do **microfone** para ligar ou desligar. A posição em que o controle estiver na hora de ligar vira o centro (valor 64). Inclinar 45° leva ao máximo (ajuste em `graus_para_maximo`). Começa desligado, e ao desligar o valor fica onde estava.
+
+Os dois eixos mexem juntos. Para ligar um só no FL, digite o número do CC na janela *Link to controller* ou coloque `null` no outro eixo no `config.json` enquanto liga.
+
+## Luz do controle
+Em `luz.modo` no `config.json`:
+- `"reativo"`: cada botão pisca na sua cor (padrão).
+- `"arco_iris"`: cor nova a cada toque.
+- `"banco"`: só a cor do banco.
+- `"off"`: o script não mexe na luz.
+
+Parado, o controle fica na cor do banco: P1 azul, P2 vermelho, P3 verde, P4 roxo.
 
 Cada analógico aceita os modos `"pitch"`, `"knob"` ou `"xy"` no `config.json`.

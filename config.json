@@ -29,5 +29,27 @@
   },
 
   "cc_gatilhos": { "l2": 24, "r2": 25 },
-  "touchpad_xy": { "cc_x": 26, "cc_y": 27 }
+  "touchpad_xy": { "cc_x": 26, "cc_y": 27 },
+
+  "luz": {
+    "modo": "reativo",
+    "duracao_ms": 250,
+    "brilho_parado": 0.25,
+    "cores_bancos": [[0, 0, 255], [255, 0, 0], [0, 255, 0], [160, 0, 255]],
+    "cores_botoes": {
+      "cross": [0, 90, 255], "circle": [255, 0, 0], "square": [255, 0, 160], "triangle": [0, 255, 60],
+      "down": [255, 120, 0], "right": [255, 220, 0], "left": [0, 255, 220], "up": [160, 0, 255],
+      "l1": [255, 255, 255], "r1": [120, 255, 0], "l2": [255, 50, 0], "r2": [0, 180, 255],
+      "l3": [255, 0, 80], "r3": [90, 0, 255], "ps": [255, 180, 120]
+    }
+  },
+
+  "movimento": {
+    "botao": "mic",
+    "cc_lados": 28,
+    "cc_frente": 29,
+    "graus_para_maximo": 45,
+    "inverter_lados": false,
+    "inverter_frente": false
+  }
 }

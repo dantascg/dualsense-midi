@@ -1,5 +1,5 @@
 """
-DualSense -> MIDI (v1)
+DualSense -> MIDI (v1.3)
 Le o controle do PS5 (Bluetooth ou cabo) e manda notas/CC MIDI
 para uma porta virtual (loopMIDI), pra tocar o Serato Sample no FL Studio.
 
@@ -17,6 +17,9 @@ from ctypes import wintypes
 
 import pygame
 from pygame._sdl2 import controller as sdl_controller
+
+# relatorio completo por Bluetooth (necessario pra luz, vibracao e giroscopio)
+os.environ.setdefault("SDL_JOYSTICK_HIDAPI_PS5_RUMBLE", "1")
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(AQUI, "config.json")
@@ -38,6 +41,7 @@ BOTOES = {
     "create": pygame.CONTROLLER_BUTTON_BACK,
     "options": pygame.CONTROLLER_BUTTON_START,
     "ps": pygame.CONTROLLER_BUTTON_GUIDE,
+    "mic": 15,       # botao do microfone (SDL_CONTROLLER_BUTTON_MISC1)
     "touchpad": 20,  # clique do touchpad (SDL_CONTROLLER_BUTTON_TOUCHPAD)
 }
 CODIGO_PARA_NOME = {v: k for k, v in BOTOES.items()}
@@ -106,6 +110,33 @@ def abrir_porta(nome_procurado):
     sys.exit(1)
 
 
+class Acelerometro:
+    """Le o sensor de movimento direto da SDL2.dll que vem com o pygame-ce
+    (o pygame nao expoe os sensores do controle)."""
+
+    ACCEL = 1  # SDL_SENSOR_ACCEL
+
+    def __init__(self, pad):
+        sdl = ctypes.CDLL(os.path.join(os.path.dirname(pygame.__file__), "SDL2.dll"))
+        sdl.SDL_GameControllerFromInstanceID.argtypes = [ctypes.c_int32]
+        sdl.SDL_GameControllerFromInstanceID.restype = ctypes.c_void_p
+        sdl.SDL_GameControllerSetSensorEnabled.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        sdl.SDL_GameControllerGetSensorData.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_float), ctypes.c_int]
+        self.sdl = sdl
+        self.ptr = sdl.SDL_GameControllerFromInstanceID(pad.as_joystick().get_instance_id())
+        if not self.ptr or sdl.SDL_GameControllerSetSensorEnabled(self.ptr, self.ACCEL, 1) != 0:
+            raise RuntimeError("o controle nao liberou o sensor")
+        self.dados = (ctypes.c_float * 3)()
+
+    def ler(self):
+        """(x, y, z) ou None. x = direita, y = pra cima, z = na sua direcao."""
+        if self.sdl.SDL_GameControllerGetSensorData(self.ptr, self.ACCEL, self.dados, 3) != 0:
+            return None
+        x, y, z = self.dados
+        return None if x == y == z == 0 else (x, y, z)
+
+
 class Ponte:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -123,6 +154,18 @@ class Ponte:
         self.knob_angulo = {"l": None, "r": None}
         self.knob_valor = {"l": 0.0, "r": 0.0}  # 0..1
         self.touch_x = 0.5
+        # luz
+        self.flash_cor = None
+        self.flash_inicio = 0.0
+        self.matiz = 0
+        self.luz_atual = None
+        self.proxima_luz = 0.0
+        # movimento
+        self.sensor = None
+        self.movimento_ligado = False
+        self.neutro = None
+        self.inclinacao = None
+        self.proximo_movimento = 0.0
 
     # ---------- MIDI ----------
     def nota(self, pad_idx):
@@ -134,6 +177,7 @@ class Ponte:
         if not 0 <= n <= 127:
             return
         self.notas_ativas[entrada] = n
+        self.piscar(entrada, vel)
         self.midi.enviar(0x90 | self.canal, n, vel)
         print(f"  {entrada:>9} -> nota {n:3d} vel {vel:3d}  (P{self.banco + 1}, oitava {self.oitava:+d})")
 
@@ -168,10 +212,93 @@ class Ponte:
             except Exception:
                 pass
 
+    # ---------- luz ----------
+    def piscar(self, entrada, vel):
+        luz = self.cfg.get("luz", {})
+        modo = luz.get("modo", "reativo")
+        if modo == "reativo":
+            cor = luz.get("cores_botoes", {}).get(entrada, [255, 255, 255])
+        elif modo == "arco_iris":
+            self.matiz = (self.matiz + 47) % 360  # cor nova a cada toque
+            c = pygame.Color(0)
+            c.hsva = (self.matiz, 100, 100, 100)
+            cor = [c.r, c.g, c.b]
+        else:
+            return
+        forca = 0.4 + 0.6 * vel / 127
+        self.flash_cor = [v * forca for v in cor]
+        self.flash_inicio = time.monotonic()
+        self.proxima_luz = 0.0  # acende na hora
+
+    def atualizar_luz(self, agora):
+        luz = self.cfg.get("luz", {})
+        if (luz.get("modo", "reativo") == "off" or agora < self.proxima_luz
+                or not hasattr(self.pad, "set_led")):
+            return
+        self.proxima_luz = agora + 1 / 60  # nao entope o Bluetooth
+        bancos = luz.get("cores_bancos") or [[0, 0, 255]]
+        brilho = luz.get("brilho_parado", 0.25)
+        fundo = [v * brilho for v in bancos[self.banco % len(bancos)]]
+        cor = fundo
+        if self.flash_cor:
+            duracao = max(1, luz.get("duracao_ms", 250)) / 1000
+            resto = 1 - (agora - self.flash_inicio) / duracao
+            if resto > 0:
+                cor = [f + (c - f) * resto for c, f in zip(self.flash_cor, fundo)]
+            elif not self.notas_ativas:
+                self.flash_cor = None
+            else:
+                cor = [c * 0.5 for c in self.flash_cor]  # segurando o botao
+        cor = tuple(max(0, min(255, int(v))) for v in cor)
+        if cor != self.luz_atual:
+            self.luz_atual = cor
+            try:
+                self.pad.set_led(cor)
+            except Exception:
+                pass
+
+    # ---------- movimento ----------
+    def alternar_movimento(self):
+        if not self.sensor:
+            print("[MOVIMENTO] Sensor indisponivel.")
+            return
+        self.movimento_ligado = not self.movimento_ligado
+        self.neutro = self.inclinacao = None  # a posicao atual vira o centro
+        print(f"[MOVIMENTO] {'LIGADO' if self.movimento_ligado else 'desligado'}")
+        self.vibrar(0.6, 150 if self.movimento_ligado else 50)
+
+    def atualizar_movimento(self, agora):
+        if not self.movimento_ligado or agora < self.proximo_movimento:
+            return
+        self.proximo_movimento = agora + 0.01  # 100 Hz
+        dados = self.sensor.ler()
+        if dados is None:
+            return
+        x, y, z = dados
+        atual = [math.degrees(math.atan2(-x, math.hypot(y, z))),   # lados
+                 math.degrees(math.atan2(-z, math.hypot(x, y)))]   # frente/tras
+        if self.inclinacao is None:
+            self.inclinacao = atual
+            self.neutro = list(atual)
+        else:  # suaviza o tremido da mao
+            self.inclinacao = [a + (b - a) * 0.2 for a, b in zip(self.inclinacao, atual)]
+        cfg = self.cfg.get("movimento", {})
+        alcance = cfg.get("graus_para_maximo", 45)
+        for i, eixo in enumerate(("lados", "frente")):
+            numero = cfg.get("cc_" + eixo)
+            if numero is None:
+                continue
+            v = max(-1.0, min(1.0, (self.inclinacao[i] - self.neutro[i]) / alcance))
+            if cfg.get("inverter_" + eixo, False):
+                v = -v
+            self.cc(numero, 63.5 + v * 63.5)
+
     # ---------- bancos e oitavas ----------
     def trocar_banco(self, delta):
         self.soltar_tudo()
         self.banco = (self.banco + delta) % self.cfg["bancos"]
+        self.flash_cor = None
+        self.proxima_luz = 0.0
         print(f"[BANCO] P{self.banco + 1}")
         self.vibrar(0.3, 80 * (self.banco + 1))
 
@@ -232,6 +359,10 @@ class Ponte:
         nome = CODIGO_PARA_NOME.get(codigo)
         if nome is None:
             return
+        if nome == self.cfg.get("movimento", {}).get("botao", "mic"):
+            if apertou:
+                self.alternar_movimento()
+            return
         if nome == "touchpad" and self.cfg.get("touchpad_oitavas", True):
             if apertou:
                 self.trocar_oitava(-1 if self.touch_x < 0.5 else +1)
@@ -285,6 +416,16 @@ class Ponte:
             self.cc(t["cc_x"], x * 127)
             self.cc(t["cc_y"], (1 - y) * 127)
 
+    def desconectou(self):
+        self.soltar_tudo()
+        self.pitch_bend(0)
+        # sem isso, um gatilho que caiu apertado engole o primeiro toque na volta
+        self.gatilho_apertado = {"l2": False, "r2": False}
+        self.stick = {"l": [0.0, 0.0], "r": [0.0, 0.0]}
+        self.knob_angulo = {"l": None, "r": None}
+        self.pad = self.sensor = self.flash_cor = None
+        self.movimento_ligado = False
+
     # ---------- loop ----------
     def conectar(self):
         sdl_controller.init()
@@ -292,6 +433,12 @@ class Ponte:
             if sdl_controller.is_controller(i):
                 self.pad = sdl_controller.Controller(i)
                 print(f"[CONTROLE] Conectado: {self.pad.name}")
+                self.luz_atual = None
+                try:
+                    self.sensor = Acelerometro(self.pad)
+                except Exception as e:
+                    self.sensor = None
+                    print(f"[MOVIMENTO] Indisponivel: {e}")
                 return True
         return False
 
@@ -302,7 +449,7 @@ class Ponte:
             pygame.event.pump()
             time.sleep(1)
         print(f"[BANCO] P1  |  {self.cfg['botao_banco_menos']}/{self.cfg['botao_banco_mais']} trocam o banco"
-              "  |  clique no touchpad: esquerda/direita = oitava  |  Ctrl+C pra sair\n")
+              "  |  clique no touchpad: esquerda/direita = oitava  |  mic: movimento  |  Ctrl+C pra sair\n")
 
         clock = pygame.time.Clock()
         try:
@@ -319,11 +466,13 @@ class Ponte:
                             self.touchpad(ev.x, ev.y)
                     elif ev.type == pygame.CONTROLLERDEVICEREMOVED:
                         print("[CONTROLE] Desconectado. Esperando voltar...")
-                        self.soltar_tudo()
-                        self.pitch_bend(0)
+                        self.desconectou()
                         while not self.conectar():
                             pygame.event.pump()
                             time.sleep(1)
+                agora = time.monotonic()
+                self.atualizar_movimento(agora)
+                self.atualizar_luz(agora)
                 clock.tick(1000)  # baixa latencia
         except KeyboardInterrupt:
             pass
